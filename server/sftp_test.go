@@ -1549,3 +1549,52 @@ func TestSFTPExcludeMultiSegmentPath(t *testing.T) {
 		assert.Contains(t, names, "private2")
 	})
 }
+
+func TestLoadOrGenerateHostKey(t *testing.T) {
+	t.Run("missing file gets a new key", func(t *testing.T) {
+		keyFile := filepath.Join(t.TempDir(), "host_key")
+		signer, err := loadOrGenerateHostKey(keyFile)
+		require.NoError(t, err)
+		require.NotNil(t, signer)
+		data, err := os.ReadFile(keyFile)
+		require.NoError(t, err)
+		assert.Contains(t, string(data), "RSA PRIVATE KEY")
+	})
+
+	t.Run("empty file gets a new key", func(t *testing.T) {
+		keyFile := filepath.Join(t.TempDir(), "host_key")
+		require.NoError(t, os.WriteFile(keyFile, nil, 0o600))
+		signer, err := loadOrGenerateHostKey(keyFile)
+		require.NoError(t, err)
+		require.NotNil(t, signer)
+	})
+
+	t.Run("existing key is reused", func(t *testing.T) {
+		keyFile := filepath.Join(t.TempDir(), "host_key")
+		first, err := loadOrGenerateHostKey(keyFile)
+		require.NoError(t, err)
+		second, err := loadOrGenerateHostKey(keyFile)
+		require.NoError(t, err)
+		assert.Equal(t, first.PublicKey().Marshal(), second.PublicKey().Marshal())
+	})
+
+	t.Run("unreadable key path is reported", func(t *testing.T) {
+		keyFile := filepath.Join(t.TempDir(), "host_key")
+		require.NoError(t, os.Mkdir(keyFile, 0o700))
+		_, err := loadOrGenerateHostKey(keyFile)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), keyFile)
+	})
+
+	t.Run("unparsable key is kept and reported", func(t *testing.T) {
+		keyFile := filepath.Join(t.TempDir(), "host_key")
+		original := []byte("-----BEGIN DSA PRIVATE KEY-----\nAAAA\n-----END DSA PRIVATE KEY-----\n")
+		require.NoError(t, os.WriteFile(keyFile, original, 0o600))
+		_, err := loadOrGenerateHostKey(keyFile)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), keyFile)
+		data, err := os.ReadFile(keyFile)
+		require.NoError(t, err)
+		assert.Equal(t, original, data, "the key file must not be overwritten")
+	})
+}
