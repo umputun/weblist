@@ -256,6 +256,7 @@ When SFTP is enabled:
 - SSH host keys are stored to prevent client warnings about changing keys
   - By default, the key is stored as `weblist_rsa` in the current directory, which works only when `--root` points to another directory
   - You can specify a custom key file with `--sftp.key`
+  - weblist generates a key when the file is missing or empty. A key file that cannot be read or does not parse, such as a DSA key, stops startup with an error and is left untouched
   - The key must be outside the served root, otherwise weblist refuses to start, since HTTP and SFTP would serve the private key as an ordinary file. It also refuses a key path containing `..` or passing through a symlink to a missing target. To keep the existing host identity, move the old key file out of the root (do not copy it, the copy left behind stays downloadable) and point `--sftp.key` at the new location
 
 SFTP support is optional and only enabled when both `--sftp.enabled` and `--sftp.user` parameters are provided. Either the `--auth` or `--sftp.authorized` parameter is required when enabling SFTP.

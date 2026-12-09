@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -620,7 +621,10 @@ func (j *jailedFilesystem) shouldExclude(path string) bool {
 	return matchesExcludes(path, j.excludes)
 }
 
-// loadOrGenerateHostKey loads an existing SSH host key or generates a new one if it doesn't exist
+// loadOrGenerateHostKey loads an existing SSH host key, or generates and saves a new one when the file
+// is missing or empty. A key file that cannot be read, or has content that does not parse, is an error
+// and is never overwritten:
+// replacing it would destroy the operator's key and change the server's host identity
 func loadOrGenerateHostKey(keyFile string) (ssh.Signer, error) {
 	// basic validation - just make sure the path isn't empty
 	if keyFile == "" {
@@ -630,17 +634,19 @@ func loadOrGenerateHostKey(keyFile string) (ssh.Signer, error) {
 	// check if the key file exists
 	// #nosec G304 - keyFile is validated above and controlled by the application config
 	keyData, err := os.ReadFile(keyFile)
-	if err == nil {
-		// key exists, try to parse it
-		hostKey, err := ssh.ParsePrivateKey(keyData)
-		if err == nil {
-			log.Printf("[INFO] Using existing SSH host key from %s", keyFile)
-			return hostKey, nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("failed to read SSH host key %s: %w", keyFile, err)
+	}
+	if err == nil && len(bytes.TrimSpace(keyData)) > 0 {
+		hostKey, perr := ssh.ParsePrivateKey(keyData)
+		if perr != nil {
+			return nil, fmt.Errorf("failed to parse SSH host key %s, replace or remove it: %w", keyFile, perr)
 		}
-		log.Printf("[WARN] Failed to parse existing host key: %v", err)
+		log.Printf("[INFO] Using existing SSH host key from %s", keyFile)
+		return hostKey, nil
 	}
 
-	// key doesn't exist or couldn't be parsed, generate a new one
+	// key file is missing or empty, generate a new one
 	log.Printf("[INFO] Generating new SSH host key and saving to %s", keyFile)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
