@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -1567,6 +1568,23 @@ func TestLoadOrGenerateHostKey(t *testing.T) {
 		signer, err := loadOrGenerateHostKey(keyFile)
 		require.NoError(t, err)
 		require.NotNil(t, signer)
+	})
+
+	t.Run("key generated into a readable placeholder is owner-only", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("windows has no unix permission bits")
+		}
+		keyFile := filepath.Join(t.TempDir(), "host_key")
+		require.NoError(t, os.WriteFile(keyFile, nil, 0o600))
+		require.NoError(t, os.Chmod(keyFile, 0o644))
+		_, err := loadOrGenerateHostKey(keyFile)
+		require.NoError(t, err)
+		data, err := os.ReadFile(keyFile)
+		require.NoError(t, err)
+		assert.Contains(t, string(data), "RSA PRIVATE KEY")
+		st, err := os.Stat(keyFile)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), st.Mode().Perm())
 	})
 
 	t.Run("existing key is reused", func(t *testing.T) {
