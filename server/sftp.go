@@ -659,9 +659,7 @@ func loadOrGenerateHostKey(keyFile string) (ssh.Signer, error) {
 	}
 	keyData = pem.EncodeToMemory(pemBlock)
 
-	// save the key to the file
-	// #nosec G304 - keyFile is validated above and controlled by the application config
-	if err := os.WriteFile(keyFile, keyData, 0600); err != nil {
+	if err := saveHostKey(keyFile, keyData); err != nil {
 		log.Printf("[WARN] Could not save SSH host key to %s: %v", keyFile, err)
 	}
 
@@ -672,6 +670,25 @@ func loadOrGenerateHostKey(keyFile string) (ssh.Signer, error) {
 	}
 
 	return hostKey, nil
+}
+
+// saveHostKey writes the private key with mode 0600. os.WriteFile applies the mode just to a file it
+// creates, so an existing one is restricted first, and the key is not written if that fails.
+// a device such as /dev/null keeps its mode, other programs share it
+func saveHostKey(keyFile string, keyData []byte) error {
+	st, err := os.Stat(keyFile)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("failed to check key file: %w", err)
+	}
+	if err == nil && st.Mode().IsRegular() {
+		if err := os.Chmod(keyFile, 0o600); err != nil {
+			return fmt.Errorf("failed to restrict key file mode: %w", err)
+		}
+	}
+	if err := os.WriteFile(keyFile, keyData, 0o600); err != nil {
+		return fmt.Errorf("failed to write key file: %w", err)
+	}
+	return nil
 }
 
 // timeoutConn moves the connection deadline forward by idle on every read and write, so a connection
