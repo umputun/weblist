@@ -88,11 +88,14 @@ type IDs interface {
 
 type ids struct {
 	values map[string]bool
+	// n caches the last suffix number used for each base id.
+	n map[string]int
 }
 
 func newIDs() IDs {
 	return &ids{
 		values: map[string]bool{},
+		n:      map[string]int{},
 	}
 }
 
@@ -123,22 +126,28 @@ func (s *ids) Generate(value []byte, kind ast.NodeKind) []byte {
 			result = []byte("id")
 		}
 	}
-	if _, ok := s.values[util.BytesToReadOnlyString(result)]; !ok {
-		s.values[util.BytesToReadOnlyString(result)] = true
+	key := util.BytesToReadOnlyString(result)
+	if _, ok := s.values[key]; !ok {
+		s.values[key] = true
 		return result
 	}
-	for i := 1; ; i++ {
+	for i := s.n[key] + 1; ; i++ {
 		newResult := fmt.Sprintf("%s-%d", result, i)
 		if _, ok := s.values[newResult]; !ok {
 			s.values[newResult] = true
+			s.n[key] = i
 			return []byte(newResult)
 		}
-
 	}
 }
 
 func (s *ids) Put(value []byte) {
 	s.values[util.BytesToReadOnlyString(value)] = true
+}
+
+// posCache caches a position at which a search has already failed.
+type posCache struct {
+	pos int
 }
 
 // ContextKey is a key that is used to set arbitrary values to the context.
@@ -913,8 +922,9 @@ func (p *parser) Parse(reader text.Reader, opts ...ParseOption) ast.Node {
 
 func (p *parser) transformParagraph(node *ast.Paragraph, reader text.Reader, pc Context) bool {
 	for _, pt := range p.paragraphTransformers {
+		next := node.NextSibling()
 		pt.Transform(node, reader, pc)
-		if node.Parent() == nil {
+		if node.Parent() == nil || node.NextSibling() != next {
 			return true
 		}
 	}
@@ -1057,6 +1067,13 @@ type lineStat struct {
 	isBlank bool
 }
 
+func isBlankLineReader(reader text.Reader, line []byte) bool {
+	if br, ok := reader.(interface{ IsBlankLine() bool }); ok {
+		return br.IsBlankLine()
+	}
+	return util.IsBlank(line)
+}
+
 func isBlankLine(lineNum, level int, stats []lineStat) bool {
 	l := len(stats)
 	if l == 0 {
@@ -1103,7 +1120,15 @@ func (p *parser) parseBlocks(parent ast.Node, reader text.Reader, pc Context) {
 					return
 				}
 				lineNum, _ := reader.Position()
-				blankLines = append(blankLines, lineStat{lineNum, i, util.IsBlank(line)})
+				if n := len(blankLines); n > 0 && blankLines[n-1].lineNum != lineNum {
+					// only the previous line is referenced
+					k := 0
+					for k < n && blankLines[k].lineNum < lineNum-1 {
+						k++
+					}
+					blankLines = blankLines[:copy(blankLines, blankLines[k:])]
+				}
+				blankLines = append(blankLines, lineStat{lineNum, i, isBlankLineReader(reader, line)})
 				// If node is a paragraph, p.openBlocks determines whether it is continuable.
 				// So we do not process paragraphs here.
 				if !ast.IsParagraph(be.Node) {
